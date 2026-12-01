@@ -1,49 +1,32 @@
-# MikuCut (early development build)
+# MikuCut — Android video editor source
 
-Native Android video-editor project targeting Android 10+ (API 29+). The Samsung Galaxy Tab A 10.1 (SM-T515) is an older-device compatibility target.
+Free, watermark-free Android video editor project targeting Android 10+ (API 29+). The editing pipeline is local on the device. No AI dependencies or features. The Samsung Galaxy Tab A 10.1 (SM-T515) is a compatibility target, not a verified device.
 
-## Implemented in this milestone
-- Dark, tablet-friendly editor shell
-- Video import using Android's document picker
-- Video preview with playback controls (Media3 ExoPlayer)
-- MP4 export using Media3 Transformer
-- Export choices: source, 720p, 1080p, and 4K UHD (2160-pixel short side)
-- Full-frame Gaussian blur export: off, soft, medium, strong
-- Offline AI object detection using the bundled Google ML Kit object-detection model
-- AI prompt matching against labels detected in the video's opening frame
-- Saves completed exports into `Movies/MikuCut`
-- No watermark, subscription checks, API key, or online account requirement
+## Implemented in this source snapshot (all untested on a device)
 
-## Important AI limitation
-The AI is now a working on-device **object-finding** first milestone, not a finished object-removal tool. It can detect supported labelled objects in the opening frame and match simple prompt words to those labels. It does not yet track the object through the clip, create a segmentation mask, or reconstruct the background. Those are required before the app can truthfully offer automatic video object removal. See `AI_STUDIO_ROADMAP.md`.
+- Multi-clip sequential export (Media3 Transformer), source / 720p / 1080p, plus output aspect ratio (Original, 16:9, 9:16, 1:1, 4:3; crops to fill).
+- Multi-track timeline with touch interaction: drag video blocks to reorder, drag audio/text blocks in time, drag the right edge of audio/text blocks to resize, pinch zoom, drag empty space to scroll, snapping to clip boundaries.
+- Undo / redo (snapshot history, 60 steps).
+- Multiple named projects: create, open, rename, duplicate, delete. Autosaved as JSON in app storage. Old single-project data is imported on first launch.
+- Video clip properties: speed 0.25–4x, reverse, volume, rotate (90° steps), flip, crop (per edge), filters (B&W, sepia, warm, cool, vivid, vintage), brightness, contrast, saturation, hue, transition into the clip (fade via black, slide in, zoom in), start/end keyframes for zoom and pan.
+- Audio clip properties: start position (parallel tracks, mixed), volume, fade in, fade out, trim start/end.
+- Text: timed, with font, bold/italic, colour, size, X/Y position, background box, animation (fade, slide up, pop, typewriter).
+- Full-frame Gaussian blur (project-wide).
+- Export progress percentage, cancel button, save to Movies/MikuCut, share sheet.
 
-## 4K note
-The 4K option requests a 2160-pixel short side while preserving source aspect ratio. Actual successful 4K encoding depends on device encoder capabilities, source format, thermal limits, storage and RAM. Upscaling does not restore missing detail. The SM-T515 may not reliably encode 4K; test short clips first.
+## Known limitations
 
-## Build
-Open this folder in Android Studio and allow Gradle sync. Then choose **Build > Build Bundle(s) / APK(s) > Build APK(s)**. The debug APK will be at `app/build/outputs/apk/debug/app-debug.apk` after a successful build. The project uses Android Gradle Plugin 8.13.2, Kotlin 2.2.20, Java 17 and compile SDK 36.
+- Reverse renders the clip silent, at up to 720p and 30 fps, by decoding frames one by one. It is slow on long clips.
+- Transitions are per-clip intro/outro effects (dip to black, slide, zoom), not overlapping cross-dissolves. Audio is not cross-faded between clips.
+- Keyframes are two-point (start and end of clip), linear. Pan/zoom only; no rotation or opacity keyframes.
+- Text is a single line; no per-character styling, no subtitle import/export.
+- The preview plays only the selected clip and does not show effects, crop, colour, text or audio edits. They apply at export.
+- Speed changes pitch along with speed.
+- Mixed source aspect ratios/frame rates/codecs, HDR, very long exports and low storage need device testing. Pick a fixed aspect ratio or resolution for mixed sources.
+- Audio files with unreadable duration cannot be clipped to the project length.
 
-## Not implemented yet
-Multi-clip timeline editing, trimming/splitting UI, audio tracks, text overlays, transitions, selective blur/masking, filters, keyframes, project saving, and temporal AI object removal/inpainting.
+## Build and verification
 
-## Offline AI status
-The AI Studio can detect a prompted object in a frame and create a cleaned still-frame PNG using OpenCV inpainting. It does not yet remove objects from the complete video. See AI_STUDIO_ROADMAP.md for limitations and remaining work.
+Open `MikuCut` in Android Studio and build the debug APK, or `./gradlew assembleDebug` with Java 17, Android SDK platform 36, build-tools 36.0.0 and network access. A GitHub Actions workflow builds a debug APK on push.
 
-## Offline AI status (development build)
-
-MikuCut's chosen AI architecture is documented in `AI_ENGINE_DESIGN.md`.
-The project now includes an ONNX Runtime-based LaMa adapter and local model-store
-helper. These are integration components, not a finished video-removal feature.
-The MobileSAM ONNX encoder/decoder and LaMa model weights are not bundled in
-this snapshot, and the current UI still uses the earlier single-frame detector
-and OpenCV rectangle cleanup. Full-video prompt removal is not yet implemented.
-
-The target-device profile prioritises the Galaxy Tab A class of hardware:
-512px AI analysis, sequential frame processing, one worker, optical-flow mask
-propagation, and independent 4K output encoding. Performance and stability must
-be measured on the actual tablet before enabling higher-quality defaults.
-
-## Installing the LaMa model (better frame cleanup)
-Download `lama_fp32.onnx` from https://huggingface.co/Carve/LaMa-ONNX onto the device, then tap
-**Install LaMa model** in the AI card. The app verifies its SHA-256 before using it; without it, cleanup
-falls back to OpenCV. The ML Kit detector only knows broad categories (home good, fashion good, food, plant, place).
+This source has not been compiled against the Android SDK or run on a device. APIs were checked against the Media3 1.11.1 source, and the Kotlin was syntax-checked only. Expect to fix compile errors on the first build. Do not treat it as a verified release.
