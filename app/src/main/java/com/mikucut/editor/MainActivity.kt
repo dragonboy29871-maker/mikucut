@@ -79,6 +79,7 @@ class MainActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
     private var previewKey = ""
+    private var pendingSeekMs = -1L
     private var transformer: Transformer? = null
     private var exporting = false
     private var exportOutput: File? = null
@@ -518,6 +519,13 @@ class MainActivity : AppCompatActivity() {
             val e = player ?: return
             project.videos.getOrNull(e.currentMediaItemIndex)?.let { e.setPlaybackSpeed(it.speed) }
         }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY && pendingSeekMs >= 0L) {
+                val ms = pendingSeekMs
+                pendingSeekMs = -1L
+                seekPreview(ms)
+            }
+        }
         override fun onVideoSizeChanged(videoSize: VideoSize) { updatePreviewText() }
     }
 
@@ -572,6 +580,7 @@ class MainActivity : AppCompatActivity() {
             exo.prepare()
             exo.playWhenReady = false
         }
+        pendingSeekMs = playheadMs
         seekPreview(playheadMs)
     }
 
@@ -674,19 +683,45 @@ class MainActivity : AppCompatActivity() {
         say("Clip split at the playhead.")
     }
 
+    /** Trim relative to the playhead: cut everything before it, or everything after it, in the clip under it. */
     private fun trimSelected() {
-        withClip { idx ->
-            val clip = project.videos[idx]
-            if (clip.durationMs <= 0L) { toast("This clip's duration could not be read."); return@withClip }
-            val before = snapshot()
-            makeDialog("Trim ${clip.name}", false, { commit(before) }) { b ->
-                addSlider(b, "Start", 0f, clip.durationMs / 1000f, clip.trimStartMs / 1000f, { "%.2fs".format(it) }) { v ->
+        val loc = locate(playheadMs)
+        if (loc == null) { toast("Add a video first."); return }
+        val idx = loc.first
+        val clip = project.videos[idx]
+        val before = snapshot()
+        var info: TextView? = null
+        makeDialog("Trim ${clip.name}", false, { commit(before) }) { b ->
+            b.addView(label("Move the white playhead line to where you want to cut, then choose:", muted, 12f))
+            fun cutPos(): Long? {
+                val l = locate(playheadMs) ?: return null
+                if (l.first != idx) return null
+                val srcPos = clip.trimStartMs + (l.second * clip.speed).toLong()
+                return if (srcPos > clip.trimStartMs + 100L && srcPos < clip.trimEndMs - 100L) srcPos else null
+            }
+            b.addView(chip("Trim start  (remove everything before the playhead)", chipBg, white) {
+                val pos = cutPos()
+                if (pos == null) { toast("Put the playhead inside this clip first.") } else {
+                    clip.trimStartMs = pos
+                    info?.text = "Start trimmed to ${formatTime(pos)} of the source."
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            b.addView(chip("Trim end  (remove everything after the playhead)", chipBg, white) {
+                val pos = cutPos()
+                if (pos == null) { toast("Put the playhead inside this clip first.") } else {
+                    clip.trimEndMs = pos
+                    info?.text = "End trimmed to ${formatTime(pos)} of the source."
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            info = label("You can also drag the white handles on a selected clip.", muted, 11f).apply { setPadding(0, dp(8), 0, 0) }
+            b.addView(info)
+            if (clip.durationMs > 0L) {
+                addSlider(b, "Fine tune start", 0f, clip.durationMs / 1000f, clip.trimStartMs / 1000f, { "%.2fs".format(it) }) { v ->
                     clip.trimStartMs = (v * 1000f).toLong().coerceAtMost(clip.trimEndMs - 100L).coerceAtLeast(0L)
                 }
-                addSlider(b, "End", 0f, clip.durationMs / 1000f, clip.trimEndMs / 1000f, { "%.2fs".format(it) }) { v ->
+                addSlider(b, "Fine tune end", 0f, clip.durationMs / 1000f, clip.trimEndMs / 1000f, { "%.2fs".format(it) }) { v ->
                     clip.trimEndMs = (v * 1000f).toLong().coerceAtLeast(clip.trimStartMs + 100L).coerceAtMost(clip.durationMs)
                 }
-                b.addView(label("You can also drag the white handles on the selected clip.", muted, 10f).apply { setPadding(0, dp(8), 0, 0) })
             }
         }
     }
