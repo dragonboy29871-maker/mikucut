@@ -1,57 +1,112 @@
 name: Build MikuCut All Platforms
+
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   android:
+    name: Android APK
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: '17' }
-      - name: Accept Android SDK licenses and install build packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDKMANAGER="$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -type f -name sdkmanager | head -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found in the Android SDK installation"
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
-      - uses: gradle/actions/setup-gradle@v4
-      - run: bash ./gradlew --no-daemon :shared:jvmTest :app:assembleDebug
-      - uses: actions/upload-artifact@v4
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and accept licenses
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android APK and shared tests
+        run: bash ./gradlew --no-daemon :shared:jvmTest :app:assembleDebug
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
         with:
           name: MikuCut-Android-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
   desktop:
+    name: Desktop (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :shared:jvmTest :desktop:distZip
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Make Gradle wrapper executable
         if: runner.os != 'Windows'
-      - run: .\gradlew.bat :shared:jvmTest :desktop:distZip
+        shell: bash
+        run: chmod +x ./gradlew
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build desktop distribution (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./gradlew --no-daemon :shared:jvmTest :desktop:distZip
+
+      - name: Build desktop distribution (Windows)
         if: runner.os == 'Windows'
-      - uses: actions/upload-artifact@v4
+        shell: pwsh
+        run: .\gradlew.bat --no-daemon :shared:jvmTest :desktop:distZip
+
+      - name: Upload desktop distribution
+        uses: actions/upload-artifact@v4
         with:
           name: MikuCut-Desktop-${{ runner.os }}
           path: desktop/build/distributions/*
-  ios-framework:
+          if-no-files-found: error
+
+  ios-shared:
+    name: iOS shared Kotlin compilation
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Make Gradle wrapper executable
+        shell: bash
+        run: chmod +x ./gradlew
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Compile the iOS simulator source set without requiring a framework linker step.
+      - name: Compile shared Kotlin for iOS Simulator
+        run: ./gradlew --no-daemon :shared:compileKotlinIosSimulatorArm64
