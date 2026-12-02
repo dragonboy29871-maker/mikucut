@@ -59,14 +59,15 @@ private class Tool(val icon: String, val label: String, val action: () -> Unit)
 
 @UnstableApi
 class MainActivity : AppCompatActivity() {
-    private val bg = Color.rgb(18, 18, 18)
-    private val panel = Color.rgb(30, 30, 33)
-    private val barBg = Color.rgb(22, 22, 24)
-    private val purple = Color.rgb(167, 139, 250)
-    private val accent = Color.rgb(0, 208, 240)
-    private val white = Color.rgb(245, 245, 250)
-    private val muted = Color.rgb(160, 160, 175)
-    private val chipBg = Color.rgb(44, 44, 48)
+    private var bg = Color.rgb(11, 17, 30)
+    private var panel = Color.rgb(22, 31, 51)
+    private var barBg = Color.rgb(14, 21, 37)
+    private var purple = Color.rgb(255, 107, 157)
+    private var accent = Color.rgb(93, 225, 215)
+    private var white = Color.rgb(226, 236, 235)
+    private var muted = Color.rgb(168, 189, 187)
+    private var chipBg = Color.rgb(32, 44, 71)
+    private var themeName = "Miku Cyan"
 
     private lateinit var store: ProjectStore
     private var project = Project("", "")
@@ -132,6 +133,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        themeName = getSharedPreferences("mikucut_meta", MODE_PRIVATE).getString("theme", "Miku Cyan") ?: "Miku Cyan"
+        applyPalette(themeName)
         window.statusBarColor = bg
         window.navigationBarColor = bg
         store = ProjectStore(File(filesDir, "projects"))
@@ -182,11 +185,22 @@ class MainActivity : AppCompatActivity() {
         text = glyph; setTextColor(white); textSize = sizeSp
         gravity = Gravity.CENTER
         setPadding(dp(12), dp(6), dp(12), dp(6))
+        minimumWidth = dp(44); minimumHeight = dp(44)
+        background = rounded(panel, 12)
         isClickable = true
         setOnClickListener { action() }
     }
 
     private fun buildInterface() {
+        // Android reports dimensions in dp, so the UI follows the device's actual
+        // density-independent size rather than assuming one fixed pixel resolution.
+        val config = resources.configuration
+        val widthDp = config.screenWidthDp.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
+        val heightDp = config.screenHeightDp.takeIf { it > 0 } ?: (resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt()
+        val landscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val tablet = widthDp >= 600
+        val compact = widthDp < 380
+        val shortScreen = heightDp < 600
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
 
         // top bar
@@ -196,13 +210,19 @@ class MainActivity : AppCompatActivity() {
         }
         top.addView(iconText("☰", 22f) { showProjects() })
         projectLabel = TextView(this).apply { setTextColor(muted); textSize = 13f; isClickable = true; setOnClickListener { showProjects() } }
-        top.addView(projectLabel)
+        top.addView(projectLabel, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            marginStart = dp(if (compact) 6 else 10)
+            marginEnd = dp(if (compact) 4 else 8)
+        })
+        projectLabel.maxLines = 1
+        projectLabel.ellipsize = android.text.TextUtils.TruncateAt.END
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         resButton = chip("1080p ▾", chipBg, white) { resolutionDialog() }
-        top.addView(resButton, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
+        if (compact) resButton.textSize = 11f
+        top.addView(resButton, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(if (compact) 5 else 10) })
         exportButton = chip("Export", accent, Color.BLACK) { startExport() }.apply { setTypeface(typeface, Typeface.BOLD) }
         top.addView(exportButton)
-        root.addView(top, LinearLayout.LayoutParams(-1, dp(52)))
+        root.addView(top, LinearLayout.LayoutParams(-1, dp(if (compact) 46 else 52)))
 
         exportProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; visibility = View.GONE }
         root.addView(exportProgress, LinearLayout.LayoutParams(-1, dp(4)))
@@ -239,6 +259,7 @@ class MainActivity : AppCompatActivity() {
 
         // timeline
         timelineView = TimelineView(this)
+        timelineView.setThemeColors(panel, barBg, chipBg, Color.rgb(54, 75, 105), Color.rgb(24, 120, 104), Color.rgb(160, 110, 40), accent)
         timelineView.onSelect = { kind, idx -> selKind = kind; selIndex = idx; refreshToolbar() }
         timelineView.onDragBegin = { dragSnapshot = snapshot() }
         timelineView.onDragEnd = { kind, idx ->
@@ -252,13 +273,21 @@ class MainActivity : AppCompatActivity() {
         timelineView.onAddText = { addTextClip() }
         timelineView.onMute = { toggleMute() }
         timelineView.onTransition = { idx -> transitionDialog(idx) }
-        root.addView(timelineView, LinearLayout.LayoutParams(-1, dp(230)))
+        val wideLayout = landscape || tablet
+        val timelineHeight = when {
+            shortScreen -> 132
+            tablet && landscape -> 190
+            landscape -> 164
+            tablet -> 190
+            else -> 184
+        }
+        root.addView(timelineView, LinearLayout.LayoutParams(-1, dp(timelineHeight)))
 
         // bottom tool strip
         val toolScroll = HorizontalScrollView(this).apply { setBackgroundColor(barBg); isHorizontalScrollBarEnabled = false }
         toolRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         toolScroll.addView(toolRow, FrameLayout.LayoutParams(-2, -1))
-        root.addView(toolScroll, LinearLayout.LayoutParams(-1, dp(72)))
+        root.addView(toolScroll, LinearLayout.LayoutParams(-1, dp(when { shortScreen -> 56; tablet -> 64; compact -> 62; else -> 68 })))
 
         setContentView(root)
     }
@@ -268,12 +297,18 @@ class MainActivity : AppCompatActivity() {
         tools.forEach { t ->
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = rounded(chipBg, 12)
+                setPadding(dp(3), dp(4), dp(3), dp(4))
+                minimumHeight = dp(48)
                 isClickable = true
                 setOnClickListener { t.action() }
             }
-            item.addView(TextView(this).apply { text = t.icon; setTextColor(white); textSize = 21f; gravity = Gravity.CENTER })
-            item.addView(TextView(this).apply { text = t.label; setTextColor(muted); textSize = 10.5f; gravity = Gravity.CENTER; maxLines = 1 })
-            toolRow.addView(item, LinearLayout.LayoutParams(dp(88), -1))
+            item.addView(TextView(this).apply { text = t.icon; setTextColor(accent); textSize = 21f; gravity = Gravity.CENTER })
+            item.addView(TextView(this).apply { text = t.label; setTextColor(white); textSize = 10.5f; gravity = Gravity.CENTER; maxLines = 1 })
+            val widthDp = resources.configuration.screenWidthDp.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
+            val wide = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || widthDp >= 600
+            val itemWidth = when { widthDp < 380 -> 68; widthDp >= 840 -> 88; wide -> 82; else -> 76 }
+            toolRow.addView(item, LinearLayout.LayoutParams(dp(itemWidth), -1).apply { setMargins(dp(3), dp(6), dp(3), dp(6)) })
         }
     }
 
@@ -298,7 +333,8 @@ class MainActivity : AppCompatActivity() {
         Tool("◈", "Animation") { withClip { keyframeDialog(it) } },
         Tool("▭", "Aspect ratio") { aspectDialog() },
         Tool("✦", "Effects") { effectsDialog() },
-        Tool("▤", "Projects") { showProjects() }
+        Tool("▤", "Projects") { showProjects() },
+        Tool("⚙", "Appearance") { appearanceDialog() }
     )
 
     private fun clipTools() = listOf(
@@ -370,6 +406,42 @@ class MainActivity : AppCompatActivity() {
         Tool("◈", "Animation") { textDialog("Animation") { b, t -> addSpinner(b, "Animation", TEXT_ANIM_NAMES, t.anim) { t.anim = it } } },
         Tool("🗑", "Delete") { deleteSelected() }
     )
+
+    private fun applyPalette(name: String) {
+        themeName = name
+        val palette = when (name) {
+            "Sakura" -> intArrayOf(Color.rgb(18, 15, 27), Color.rgb(39, 27, 46), Color.rgb(25, 19, 34), Color.rgb(255, 158, 191), Color.rgb(255, 107, 157), Color.rgb(250, 239, 247), Color.rgb(190, 158, 184), Color.rgb(65, 42, 66))
+            "Ocean Blue" -> intArrayOf(Color.rgb(8, 17, 31), Color.rgb(19, 37, 61), Color.rgb(12, 27, 47), Color.rgb(111, 180, 255), Color.rgb(62, 150, 255), Color.rgb(231, 242, 255), Color.rgb(155, 180, 207), Color.rgb(31, 55, 83))
+            "Classic Dark" -> intArrayOf(Color.rgb(18, 18, 18), Color.rgb(30, 30, 33), Color.rgb(22, 22, 24), Color.rgb(167, 139, 250), Color.rgb(0, 208, 240), Color.rgb(245, 245, 250), Color.rgb(160, 160, 175), Color.rgb(44, 44, 48))
+            else -> intArrayOf(Color.rgb(11, 17, 30), Color.rgb(22, 31, 51), Color.rgb(14, 21, 37), Color.rgb(255, 107, 157), Color.rgb(93, 225, 215), Color.rgb(226, 236, 235), Color.rgb(168, 189, 187), Color.rgb(32, 44, 71))
+        }
+        bg = palette[0]; panel = palette[1]; barBg = palette[2]; purple = palette[3]
+        accent = palette[4]; white = palette[5]; muted = palette[6]; chipBg = palette[7]
+    }
+
+    private fun appearanceDialog() {
+        val choices = listOf("Miku Cyan", "Ocean Blue", "Sakura", "Classic Dark")
+        makeDialog("Appearance & layout", false, {}, { body ->
+            body.addView(label("Choose a colour theme", muted, 12f).apply { setPadding(0, dp(8), 0, dp(6)) })
+            choices.forEach { choice ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+                val swatch = View(this).apply { background = rounded(when (choice) { "Sakura" -> Color.rgb(255,107,157); "Ocean Blue" -> Color.rgb(111,180,255); "Classic Dark" -> Color.rgb(167,139,250); else -> Color.rgb(93,225,215) }, 20) }
+                row.addView(swatch, LinearLayout.LayoutParams(dp(28), dp(28)))
+                row.addView(TextView(this).apply { text = choice + if (choice == themeName) "  ✓" else ""; setTextColor(white); textSize = 15f; setPadding(dp(12), 0, 0, 0) })
+                row.isClickable = true
+                row.setOnClickListener {
+                    getSharedPreferences("mikucut_meta", MODE_PRIVATE).edit().putString("theme", choice).apply()
+                    applyPalette(choice)
+                    window.statusBarColor = bg; window.navigationBarColor = bg
+                    buildInterface()
+                    afterChange()
+                    say("$choice theme applied.")
+                }
+                body.addView(row)
+            }
+            body.addView(label("Layout adapts automatically to phone, tablet and landscape screen sizes. Rotate your device to switch workspace proportions.", muted, 11f).apply { setPadding(0, dp(12), 0, 0) })
+        })
+    }
 
     private fun say(msg: String) { status.text = msg }
 

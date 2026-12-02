@@ -99,13 +99,19 @@ class TimelineView(context: Context) : View(context) {
     private val slop = 8f * d
     private var vOff = 0f
 
-    private val cBg = Color.rgb(28, 28, 30)
-    private val cRuler = Color.rgb(22, 22, 24)
-    private val cLane = Color.rgb(42, 42, 45)
-    private val cVideo = Color.rgb(60, 60, 66)
-    private val cAudio = Color.rgb(24, 120, 104)
-    private val cText = Color.rgb(160, 110, 40)
-    private val cAccent = Color.rgb(0, 208, 240)
+    private var cBg = Color.rgb(14, 21, 37)
+    private var cRuler = Color.rgb(11, 17, 30)
+    private var cLane = Color.rgb(32, 44, 71)
+    private var cVideo = Color.rgb(54, 75, 105)
+    private var cAudio = Color.rgb(24, 120, 104)
+    private var cText = Color.rgb(160, 110, 40)
+    private var cAccent = Color.rgb(93, 225, 215)
+
+    fun setThemeColors(background: Int, ruler: Int, lane: Int, video: Int, audio: Int, text: Int, accent: Int) {
+        cBg = background; cRuler = ruler; cLane = lane; cVideo = video
+        cAudio = audio; cText = text; cAccent = accent
+        invalidate()
+    }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2.5f * d }
