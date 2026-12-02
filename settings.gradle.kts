@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "MikuCut"
-include(":app")
+include(":app", ":shared", ":desktop")

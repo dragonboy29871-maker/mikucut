@@ -34,3 +34,12 @@ Top bar (projects, resolution, Export), large preview with play/pause and undo/r
 Open `MikuCut` in Android Studio and build the debug APK, or `./gradlew assembleDebug` with Java 17, Android SDK platform 36, build-tools 36.0.0 and network access. A GitHub Actions workflow builds a debug APK on push.
 
 This source has not been compiled against the Android SDK or run on a device. APIs were checked against the Media3 1.11.1 source, and the Kotlin was syntax-checked only. Expect to fix compile errors on the first build. Do not treat it as a verified release.
+
+## Cross-platform development snapshot
+
+The `shared/` module contains the first common timeline, portable project schema/codec, edit-history abstraction and update-version policy. The `desktop/` module is a basic JVM desktop shell for Windows, macOS and Linux that opens/saves `.mikucut` packages, imports media assets and checks GitHub Releases for updates. It is not yet a complete desktop editor and does not currently preview, edit or export video.
+
+See [CROSS_PLATFORM_MIGRATION.md](CROSS_PLATFORM_MIGRATION.md) for platform status, build workflows and the remaining work. GitHub Actions now has an all-platform validation workflow and a tag-triggered release packaging workflow. The iOS job builds a shared simulator framework, not an App Store-ready iOS app.
+## GitHub automatic update checks
+
+See [GITHUB_AUTO_UPDATE.md](GITHUB_AUTO_UPDATE.md). Android and desktop clients poll the GitHub Releases Atom feed every 30 seconds while the app is active. Platform installation restrictions still apply.

@@ -1,5 +1,7 @@
 package com.mikucut.editor
 
+import com.mikucut.shared.timeline.TimelineMath
+
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
@@ -54,6 +56,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 private class Tool(val icon: String, val label: String, val action: () -> Unit)
 
@@ -79,16 +83,20 @@ class MainActivity : AppCompatActivity() {
     private var playheadMs = 0L
 
     private var player: ExoPlayer? = null
-    // Each imported music clip has its own preview player so it can overlap video
-    // audio and other music clips without inheriting the video mute state.
-    private val audioPreviewPlayers = linkedMapOf<Long, ExoPlayer>()
-    private var audioPreviewKey = ""
     private var previewKey = ""
     private var pendingSeekMs = -1L
     private var transformer: Transformer? = null
     private var exporting = false
     private var exportOutput: File? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var updateCheckInProgress = false
+    private var lastNotifiedUpdateTag = ""
+    private val updatePoll = object : Runnable {
+        override fun run() {
+            checkGitHubForUpdates()
+            handler.postDelayed(this, 30_000L)
+        }
+    }
     private val progressHolder = ProgressHolder()
 
     private lateinit var playerView: PlayerView
@@ -106,6 +114,50 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toolRow: LinearLayout
     private var lastPreviewW = 0
     private var lastPreviewH = 0
+
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(updatePoll)
+        handler.post(updatePoll)
+    }
+
+    private fun checkGitHubForUpdates() {
+        if (updateCheckInProgress) return
+        updateCheckInProgress = true
+        Thread {
+            try {
+                // Poll GitHub's public Releases Atom feed (not the rate-limited REST API).
+                val connection = (URL("https://github.com/dragonboy29871-maker/mikucut/releases.atom").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    setRequestProperty("User-Agent", "MikuCut-Android-Updater")
+                }
+                val feed = try { connection.inputStream.bufferedReader().use { it.readText() } } finally { connection.disconnect() }
+                val entry = Regex("(?s)<entry>(.*?)</entry>").find(feed)?.groupValues?.get(1) ?: return@Thread
+                val tag = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(entry)?.groupValues?.get(1)
+                    ?.replace("&amp;", "&")?.replace("&lt;", "<")?.replace("&gt;", ">")?.trim() ?: return@Thread
+                fun versionParts(value: String) = value.trim().removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+                val remote = versionParts(tag)
+                val local = versionParts(BuildConfig.VERSION_NAME)
+                val newer = (0 until maxOf(remote.size, local.size)).firstNotNullOfOrNull { i ->
+                    (remote.getOrElse(i) { 0 }.compareTo(local.getOrElse(i) { 0 })).takeIf { it != 0 }
+                }?.let { it > 0 } ?: false
+                if (newer && tag != lastNotifiedUpdateTag) runOnUiThread {
+                    if (isFinishing || isDestroyed || tag == lastNotifiedUpdateTag) return@runOnUiThread
+                    lastNotifiedUpdateTag = tag
+                    androidx.appcompat.app.AlertDialog.Builder(this)
+                        .setTitle("MikuCut update available")
+                        .setMessage("Version $tag is available on GitHub. Open the release page to download the update? Android will ask you to approve installation.")
+                        .setNegativeButton("Later", null)
+                        .setPositiveButton("Open GitHub") { _, _ ->
+                            val releaseTag = if (tag.startsWith("v")) tag else "v$tag"
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/dragonboy29871-maker/mikucut/releases/tag/$releaseTag")))
+                        }.show()
+                }
+            } catch (_: Exception) { /* Offline or GitHub unavailable; retry on the next foreground poll. */ }
+            finally { updateCheckInProgress = false }
+        }.apply { isDaemon = true; name = "MikuCut-android-update-check" }.start()
+    }
 
     // ---- pickers ---------------------------------------------------------------------------
 
@@ -152,6 +204,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        handler.removeCallbacks(updatePoll)
         if (project.id.isNotEmpty()) persistSafe()
         super.onPause()
     }
@@ -159,8 +212,6 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         player?.pause()
-        audioPreviewPlayers.values.forEach { it.pause() }
-        handler.removeCallbacks(ticker)
     }
 
     override fun onDestroy() {
@@ -168,7 +219,6 @@ class MainActivity : AppCompatActivity() {
         playerView.player = null
         player?.release()
         player = null
-        releaseAudioPreviewPlayers()
         transformer?.cancel()
         super.onDestroy()
     }
@@ -576,7 +626,6 @@ class MainActivity : AppCompatActivity() {
         timelineView.playheadMs = playheadMs
         timelineView.refresh()
         ensurePreview()
-        ensureAudioPreview()
         refreshToolbar()
         updateTime()
         updatePreviewText()
@@ -593,14 +642,11 @@ class MainActivity : AppCompatActivity() {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playButton.text = if (isPlaying) "❚❚" else "▶"
-            if (isPlaying) handler.post(ticker) else audioPreviewPlayers.values.forEach { it.pause() }
+            if (isPlaying) handler.post(ticker)
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val e = player ?: return
-            project.videos.getOrNull(e.currentMediaItemIndex)?.let {
-                e.setPlaybackSpeed(it.speed)
-                e.volume = it.volume.coerceIn(0f, 1f)
-            }
+            project.videos.getOrNull(e.currentMediaItemIndex)?.let { e.setPlaybackSpeed(it.speed) }
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY && pendingSeekMs >= 0L) {
@@ -614,30 +660,20 @@ class MainActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            val exo = player
-            if (exo == null || !exo.isPlaying) return
+            val exo = player ?: return
+            if (!exo.isPlaying) return
             val idx = exo.currentMediaItemIndex
             project.videos.getOrNull(idx)?.let { c ->
-                // Video mute is per active source clip, never a global project mute.
-                exo.volume = c.volume.coerceIn(0f, 1f)
                 setPlayhead(startOf(idx) + (exo.currentPosition / c.speed).toLong(), false)
             }
-            syncAudioPreview(playheadMs, true)
             handler.postDelayed(this, 33L)
         }
     }
 
-    private fun startOf(i: Int): Long = project.videos.take(i).sumOf { it.lengthMs }
+    private fun startOf(i: Int): Long = TimelineMath.startOf(i, project.videos.map { it.lengthMs })
 
-    private fun locate(ms: Long): Pair<Int, Long>? {
-        var s = 0L
-        project.videos.forEachIndexed { i, c ->
-            val e = s + c.lengthMs
-            if (ms < e || i == project.videos.lastIndex) return Pair(i, (ms - s).coerceIn(0L, c.lengthMs))
-            s = e
-        }
-        return null
-    }
+    private fun locate(ms: Long): Pair<Int, Long>? =
+        TimelineMath.locate(ms, project.videos.map { it.lengthMs })
 
     private fun ensurePreview() {
         val vids = project.videos
@@ -646,10 +682,12 @@ class MainActivity : AppCompatActivity() {
             playButton.text = "▶"
             return
         }
+        // The preview playlist is reused when only clip properties (such as volume) change.
+        // Apply the current main-track mute state before the cache early-return so muting takes
+        // effect immediately during playback without rebuilding or restarting the player.
+        val mainTrackMuted = vids.all { it.volume <= 0f }
+        player?.volume = if (mainTrackMuted) 0f else 1f
 
-        locate(playheadMs)?.let { (index, _) ->
-            player?.volume = vids[index].volume.coerceIn(0f, 1f)
-        }
         val key = vids.joinToString("|") { "${it.id}:${it.trimStartMs}:${it.trimEndMs}:${it.speed}:${it.uri}" }
         if (key == previewKey && player != null) return
         previewKey = key
@@ -664,7 +702,7 @@ class MainActivity : AppCompatActivity() {
         }
         player?.release()
         player = ExoPlayer.Builder(this).build().also { exo ->
-            exo.volume = vids.firstOrNull()?.volume?.coerceIn(0f, 1f) ?: 1f
+            exo.volume = if (mainTrackMuted) 0f else 1f
             playerView.player = exo
             exo.addListener(playerListener)
             exo.setMediaItems(items)
@@ -680,9 +718,7 @@ class MainActivity : AppCompatActivity() {
         val loc = locate(ms) ?: return
         val clip = project.videos[loc.first]
         exo.setPlaybackSpeed(clip.speed)
-        exo.volume = clip.volume.coerceIn(0f, 1f)
         exo.seekTo(loc.first, (loc.second * clip.speed).toLong())
-        syncAudioPreview(ms, false)
     }
 
     private fun setPlayhead(ms: Long, seek: Boolean) {
@@ -696,71 +732,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun togglePlay() {
         val exo = player ?: return
-        if (exo.isPlaying) {
-            exo.pause()
-            audioPreviewPlayers.values.forEach { it.pause() }
-            handler.removeCallbacks(ticker)
-        } else {
+        if (exo.isPlaying) exo.pause() else {
             if (playheadMs >= project.totalMs() - 50L) setPlayhead(0L, true)
-            syncAudioPreview(playheadMs, false)
             exo.play()
-        }
-    }
-
-    private fun releaseAudioPreviewPlayers() {
-        audioPreviewPlayers.values.forEach { it.release() }
-        audioPreviewPlayers.clear()
-        audioPreviewKey = ""
-    }
-
-    /** Build independent players for imported audio clips; these are mixed by Android's audio output. */
-    private fun ensureAudioPreview() {
-        val key = project.audios.joinToString("|") {
-            "${it.id}:${it.uri}:${it.trimStartMs}:${it.trimEndMs}:${it.volume}:${it.fadeInMs}:${it.fadeOutMs}"
-        }
-        if (key == audioPreviewKey) {
-            syncAudioPreview(playheadMs, false)
-            return
-        }
-        releaseAudioPreviewPlayers()
-        audioPreviewKey = key
-        project.audios.forEach { clip ->
-            val audioPlayer = ExoPlayer.Builder(this).build()
-            audioPlayer.volume = clip.volume.coerceIn(0f, 1f)
-            audioPlayer.setMediaItem(MediaItem.fromUri(clip.uri))
-            audioPlayer.prepare()
-            audioPlayer.playWhenReady = false
-            audioPreviewPlayers[clip.id] = audioPlayer
-        }
-        syncAudioPreview(playheadMs, false)
-    }
-
-    /**
-     * Align each audio source to the project playhead. Audio clips are independent
-     * players, so overlapping music clips mix naturally and never share video mute.
-     */
-    private fun syncAudioPreview(ms: Long, correctDrift: Boolean) {
-        audioPreviewPlayers.forEach { (id, audioPlayer) ->
-            val clip = project.audios.firstOrNull { it.id == id } ?: return@forEach
-            val localMs = ms - clip.offsetMs
-            val active = localMs >= 0L && (clip.lengthMs <= 0L || localMs < clip.lengthMs)
-            if (!active) {
-                if (audioPlayer.isPlaying) audioPlayer.pause()
-                return@forEach
-            }
-            val sourcePosition = clip.trimStartMs + localMs
-            val duration = if (clip.durationMs > 0L) clip.durationMs else Long.MAX_VALUE
-            if (sourcePosition >= duration) {
-                if (audioPlayer.isPlaying) audioPlayer.pause()
-                return@forEach
-            }
-            audioPlayer.volume = clip.volume.coerceIn(0f, 1f)
-            val target = sourcePosition.coerceAtLeast(0L)
-            val delta = kotlin.math.abs(audioPlayer.currentPosition - target)
-            if (!audioPlayer.isPlaying || (!correctDrift || delta > 180L)) {
-                if (delta > 80L || audioPlayer.currentPosition == 0L) audioPlayer.seekTo(target)
-            }
-            if (player?.isPlaying == true) audioPlayer.play() else audioPlayer.pause()
         }
     }
 

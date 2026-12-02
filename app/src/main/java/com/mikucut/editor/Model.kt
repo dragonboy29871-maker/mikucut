@@ -1,6 +1,7 @@
 package com.mikucut.editor
 
 import android.graphics.Color
+import com.mikucut.shared.timeline.TimelineMath
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
@@ -155,7 +156,7 @@ class Project(
     var aspect: Int = 0,
     var modified: Long = System.currentTimeMillis()
 ) {
-    fun totalMs(): Long = videos.sumOf { it.lengthMs }
+    fun totalMs(): Long = TimelineMath.totalDuration(videos.map { it.lengthMs })
 
     fun toJson() = JSONObject().apply {
         put("id", id); put("name", name); put("modified", modified)
