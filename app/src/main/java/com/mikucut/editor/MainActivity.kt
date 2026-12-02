@@ -560,6 +560,12 @@ class MainActivity : AppCompatActivity() {
             playButton.text = "▶"
             return
         }
+        // The preview playlist is reused when only clip properties (such as volume) change.
+        // Apply the current main-track mute state before the cache early-return so muting takes
+        // effect immediately during playback without rebuilding or restarting the player.
+        val mainTrackMuted = vids.all { it.volume <= 0f }
+        player?.volume = if (mainTrackMuted) 0f else 1f
+
         val key = vids.joinToString("|") { "${it.id}:${it.trimStartMs}:${it.trimEndMs}:${it.speed}:${it.uri}" }
         if (key == previewKey && player != null) return
         previewKey = key
@@ -574,6 +580,7 @@ class MainActivity : AppCompatActivity() {
         }
         player?.release()
         player = ExoPlayer.Builder(this).build().also { exo ->
+            exo.volume = if (mainTrackMuted) 0f else 1f
             playerView.player = exo
             exo.addListener(playerListener)
             exo.setMediaItems(items)
